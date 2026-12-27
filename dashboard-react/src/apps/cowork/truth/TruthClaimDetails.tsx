@@ -23,7 +23,7 @@ const claimKindLabel = (kind: string): string =>
 const displayTime = (value: string): string => {
   if (value.length === 0) return "Time not recorded";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("en-US");
 };
 
 const healthReasonLabel = (value: string): string => {

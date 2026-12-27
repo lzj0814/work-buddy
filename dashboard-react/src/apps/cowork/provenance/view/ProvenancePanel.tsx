@@ -354,7 +354,7 @@ function RecordDetails({ record }: { readonly record: ProvenanceAttestation }) {
         <dt>Recorded</dt>
         <dd>
           <time dateTime={record.at}>
-            {new Date(record.at).toLocaleString()}
+            {new Date(record.at).toLocaleString("en-US")}
           </time>
         </dd>
       </div>

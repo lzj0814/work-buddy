@@ -9,7 +9,7 @@ const localDocumentActivity = (
   const edited = document.updatedAt !== document.createdAt;
   const activityAt = new Date(edited ? document.updatedAt : document.createdAt);
   if (Number.isNaN(activityAt.getTime())) return null;
-  return `${edited ? "Edited" : "Created"} ${new Intl.DateTimeFormat(undefined, {
+  return `${edited ? "Edited" : "Created"} ${new Intl.DateTimeFormat("en-US", {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(activityAt)}`;
