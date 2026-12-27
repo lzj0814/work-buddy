@@ -36,6 +36,7 @@ from typing import Iterator
 
 from work_buddy.logging_config import get_logger
 from work_buddy.process import is_process_alive
+from work_buddy.utils.fs_path import fs_path
 
 logger = get_logger(__name__)
 
@@ -52,25 +53,11 @@ def _lock_path(target: Path) -> Path:
     return target.with_name(target.name + ".lock")
 
 
-#: Path length at which Windows switches to the extended-length prefix. Lock
-#: files live beside hash-named document ids under the Co-work runtime tree, so
-#: a deep data root can push the lock path past MAX_PATH (260) even though its
-#: parent directory is still creatable. Non-prefixed opens then fail with
-#: FileNotFoundError; ``\\?\`` lifts the limit for every os-level call.
-_WINDOWS_LONG_PATH_THRESHOLD = 240
-
-
-def _fs_path(path: Path | str) -> str:
-    """Return an os-level path string, extended on Windows when near MAX_PATH."""
-    text = str(path)
-    if os.name != "nt" or text.startswith("\\\\?\\"):
-        return text
-    absolute = os.path.abspath(text)
-    if len(absolute) < _WINDOWS_LONG_PATH_THRESHOLD:
-        return text
-    if absolute.startswith("\\\\"):
-        return "\\\\?\\UNC\\" + absolute[2:]
-    return "\\\\?\\" + absolute
+# Lock files live beside hash-named document ids under the Co-work runtime
+# tree, so a deep data root can push the lock path past Windows' MAX_PATH even
+# though its parent directory is still creatable. Non-prefixed opens then fail
+# with FileNotFoundError; the shared helper adds the extended-length prefix.
+_fs_path = fs_path
 
 
 def _unlink_quiet(lock: Path) -> None:

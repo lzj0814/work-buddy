@@ -12,10 +12,12 @@ must follow the policy-review/invalidation path owned by their source usage.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
+from work_buddy.utils.fs_path import fs_path
 from work_buddy.truth import ydoc_store
 from work_buddy.truth.contracts import Actor, InvariantViolation
 from work_buddy.truth.documents import retained_file_import_source_sha256
@@ -529,17 +531,18 @@ def _finish_cleanup(
     )
     for digest in digests:
         path = store.resolve_blob_path(f"blobs/{digest}")
-        existed = path.exists()
+        path_key = fs_path(path)
+        existed = os.path.exists(path_key)
         try:
             removed = store._finish_blob_cleanup(digest)
         except Exception as exc:
             raise PostCommitHookError(
                 "document content redaction committed but blob cleanup failed"
             ) from exc
-        if removed or (existed and not path.exists()):
+        if removed or (existed and not os.path.exists(path_key)):
             deleted.append(digest)
             continue
-        if path.exists():
+        if os.path.exists(path_key):
             references = store.blob_reference_count(
                 digest, live_only=False
             )
