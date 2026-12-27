@@ -52,6 +52,27 @@ def _lock_path(target: Path) -> Path:
     return target.with_name(target.name + ".lock")
 
 
+#: Path length at which Windows switches to the extended-length prefix. Lock
+#: files live beside hash-named document ids under the Co-work runtime tree, so
+#: a deep data root can push the lock path past MAX_PATH (260) even though its
+#: parent directory is still creatable. Non-prefixed opens then fail with
+#: FileNotFoundError; ``\\?\`` lifts the limit for every os-level call.
+_WINDOWS_LONG_PATH_THRESHOLD = 240
+
+
+def _fs_path(path: Path | str) -> str:
+    """Return an os-level path string, extended on Windows when near MAX_PATH."""
+    text = str(path)
+    if os.name != "nt" or text.startswith("\\\\?\\"):
+        return text
+    absolute = os.path.abspath(text)
+    if len(absolute) < _WINDOWS_LONG_PATH_THRESHOLD:
+        return text
+    if absolute.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + absolute[2:]
+    return "\\\\?\\" + absolute
+
+
 def _unlink_quiet(lock: Path) -> None:
     """Unlink the lockfile, tolerating absence and a transient Windows lock."""
     last: Exception | None = None
@@ -59,7 +80,7 @@ def _unlink_quiet(lock: Path) -> None:
         if delay:
             time.sleep(delay)
         try:
-            lock.unlink()
+            os.unlink(_fs_path(lock))
             return
         except FileNotFoundError:
             return
@@ -74,7 +95,7 @@ def _replace_with_retry(tmp: str, dst: Path) -> None:
         if delay:
             time.sleep(delay)
         try:
-            os.replace(tmp, dst)
+            os.replace(_fs_path(tmp), _fs_path(dst))
             return
         except PermissionError as exc:  # dst momentarily open by a reader
             last = exc
@@ -89,7 +110,8 @@ def _read_holder(lock: Path) -> dict | None:
     that could block a later ``os.replace`` on Windows.
     """
     try:
-        data = json.loads(lock.read_text(encoding="ascii"))
+        with open(_fs_path(lock), encoding="ascii") as handle:
+            data = json.loads(handle.read())
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("pid"), int):
@@ -99,7 +121,9 @@ def _read_holder(lock: Path) -> dict | None:
 
 def _write_holder_atomic(lock: Path, holder: dict) -> None:
     """Write the holder dict atomically (temp + ``os.replace``), never truncating."""
-    fd, tmp = tempfile.mkstemp(dir=str(lock.parent), prefix=f".{lock.name}.", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(
+        dir=_fs_path(lock.parent), prefix=f".{lock.name}.", suffix=".tmp"
+    )
     try:
         os.write(fd, json.dumps(holder).encode("ascii"))
         os.fsync(fd)
@@ -109,7 +133,7 @@ def _write_holder_atomic(lock: Path, holder: dict) -> None:
         _replace_with_retry(tmp, lock)
     except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(tmp)
+            os.unlink(_fs_path(tmp))
         raise
 
 
@@ -132,7 +156,7 @@ def is_locked(target: Path, *, stale_after_s: float = DEFAULT_STALE_AFTER_S) -> 
     """
     lock = _lock_path(target)
     try:
-        age = time.time() - lock.stat().st_mtime
+        age = time.time() - os.stat(_fs_path(lock)).st_mtime
     except OSError:
         return False  # no lockfile
     return _keep(_read_holder(lock), age, stale_after_s)
@@ -174,12 +198,12 @@ def index_lock(
     it can neither clobber a successor's lock nor re-create the one it just removed.
     """
     lock = _lock_path(target)
-    lock.parent.mkdir(parents=True, exist_ok=True)
+    os.makedirs(_fs_path(lock.parent), exist_ok=True)
     deadline = time.time() + timeout
 
     while True:
         try:
-            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            fd = os.open(_fs_path(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             try:
                 os.write(fd, json.dumps({
                     "pid": os.getpid(),
@@ -192,7 +216,7 @@ def index_lock(
             break  # acquired
         except FileExistsError:
             try:
-                age = time.time() - lock.stat().st_mtime
+                age = time.time() - os.stat(_fs_path(lock)).st_mtime
             except FileNotFoundError:
                 continue  # vanished between create-fail and stat → retry create
             except OSError:
