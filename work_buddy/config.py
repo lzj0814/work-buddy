@@ -2,6 +2,10 @@
 
 import copy
 import logging
+import os
+import shutil
+import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,7 +32,9 @@ def _read_yaml_memoized(path: Path) -> dict[str, Any]:
 
     Returns a deep copy so neither callers nor ``_deep_merge`` (which
     shares override leaves by reference) can mutate the cached parse.
-    Missing or unreadable files yield ``{}``.
+    Missing or unreadable files yield ``{}``; an unparseable file is
+    reported once per modification (the exception text can quote file
+    contents, so only its type is logged).
     """
     try:
         mtime = path.stat().st_mtime_ns
@@ -37,11 +43,21 @@ def _read_yaml_memoized(path: Path) -> dict[str, Any]:
     cached = _PARSED_YAML_CACHE.get(str(path))
     if cached is None or cached[0] != mtime:
         try:
-            with open(path) as f:
+            with open(path, encoding="utf-8") as f:
                 parsed = yaml.safe_load(f) or {}
-        except Exception:
+        except OSError:
+            parsed = {}
+        except Exception as exc:
+            logger.warning(
+                "config: ignoring unreadable YAML in %s (%s); using defaults",
+                path, type(exc).__name__,
+            )
             parsed = {}
         if not isinstance(parsed, dict):
+            logger.warning(
+                "config: ignoring %s because its top level is %s, not a mapping",
+                path, type(parsed).__name__,
+            )
             parsed = {}
         cached = (mtime, parsed)
         _PARSED_YAML_CACHE[str(path)] = cached
@@ -266,24 +282,97 @@ def config_local_path() -> Path:
 
 
 def read_config_local() -> dict[str, Any]:
-    """Read config.local.yaml, returning empty dict if it doesn't exist."""
+    """Read config.local.yaml, returning empty dict if it doesn't exist.
+
+    A missing, unparseable, or non-mapping file yields ``{}`` so a damaged
+    local override cannot take down every caller that reads config.
+    """
     path = config_local_path()
     if not path.exists():
         return {}
-    with open(path, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            parsed = yaml.safe_load(f) or {}
+    except OSError as exc:
+        logger.warning(
+            "config: could not read %s (%s); ignoring local overrides",
+            path, type(exc).__name__,
+        )
+        return {}
+    except Exception as exc:
+        logger.warning(
+            "config: ignoring unreadable YAML in %s (%s); local overrides are inactive",
+            path, type(exc).__name__,
+        )
+        return {}
+    if not isinstance(parsed, dict):
+        logger.warning(
+            "config: ignoring %s because its top level is %s, not a mapping",
+            path, type(parsed).__name__,
+        )
+        return {}
+    return parsed
+
+
+def _preserve_unreadable_local(path: Path) -> None:
+    """Keep a copy of a damaged local config before a write replaces it."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    if not text.strip():
+        return
+    try:
+        parsed = yaml.safe_load(text)
+    except Exception:
+        parsed = False  # unparseable: preserve it
+    if isinstance(parsed, dict) or parsed is None:
+        return
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = path.with_name(f"{path.name}.corrupt-{stamp}.bak")
+    suffix = 1
+    while backup.exists():
+        backup = path.with_name(f"{path.name}.corrupt-{stamp}-{suffix}.bak")
+        suffix += 1
+    try:
+        shutil.copy2(path, backup)
+        logger.warning(
+            "config: kept unreadable %s as %s before rewriting", path, backup.name
+        )
+    except OSError as exc:
+        logger.warning(
+            "config: could not back up unreadable %s (%s)", path, type(exc).__name__
+        )
 
 
 def write_config_local(section: str, data: Any) -> None:
     """Write a top-level section in config.local.yaml, preserving other sections.
 
-    If config.local.yaml doesn't exist, creates it.
+    If config.local.yaml doesn't exist, creates it. The new content is written
+    to a sibling temp file and swapped in with ``os.replace`` so a crash or
+    full disk never leaves a half-written config behind. A damaged existing
+    file is copied aside before being replaced.
     """
     path = config_local_path()
     existing = read_config_local()
+    if not existing and path.exists():
+        _preserve_unreadable_local(path)
     existing[section] = data
-    with open(path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=False)
+    payload = yaml.safe_dump(existing, default_flow_style=False, sort_keys=False)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(payload)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def safe_timezone(name: str | None, *, fallback: str = "UTC") -> str:
