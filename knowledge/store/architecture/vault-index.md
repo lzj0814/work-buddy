@@ -70,7 +70,10 @@ dev_notes: |-
 
   `build_all` holds a per-DB advisory lock (`utils/index_lock.py`: O_EXCL lockfile, PID-liveness
   + stale-age reclaim, heartbeat per encode checkpoint); the 5-min cron's `is_locked` read-probe
-  skips a run already in progress. Reconciliation is **per-vault and reachability-gated**: an
+  skips a run already in progress. On Windows every filesystem call in the lock module goes
+  through an extended-length (`\\?\`) path helper once the absolute path nears MAX_PATH, because a
+  deep data root plus the `<name>.lock` suffix otherwise fails `os.open` with FileNotFoundError
+  while the parent directory itself was still creatable. Reconciliation is **per-vault and reachability-gated**: an
   unreachable vault (path absent/unreadable) is warned-once and its chunks are KEPT — pruning runs
   only inside the `reachable=True` branch, so an offline drive or a vault dropped from config never
   silently loses chunks. Per-file commits make a crash resumable (re-treat as new/changed; never

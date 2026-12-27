@@ -46,7 +46,7 @@ dev_notes: |-
 
   Every module in `work_buddy/process/` imports only the standard library at
   module level and logs through `logging.getLogger`, never
-  `logging_config.get_logger`, which initializes session logging on first use.
+  `logging_config.get_logger`, which initializes session logging on first use. Both the session file handler and the console handler carry a `SecretRedactingFilter`, which scrubs common credential shapes (provider key prefixes, Authorization tokens, credentials in URLs, JWTs, private-key blocks, and sensitive `key=value` assignments) from the rendered message and exception text before a record is written. The filter never logs or re-raises: redaction failure leaves the record for the handler to emit.
   `work_buddy.config` and `work_buddy.paths` are imported inside the functions
   that need them. The sidecar's entry point imports the package before its
   session identity exists, and the hook path imports it on every call.
