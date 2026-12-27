@@ -183,6 +183,56 @@ def test_windows_termination_reports_a_rejected_request(monkeypatch, recording_r
     assert tree.terminate_pid(12345) is False
 
 
+class _OwnedHandle:
+    """Minimal owned-handle double for terminate_tree."""
+
+    def __init__(self, *, exit_on_wait: bool) -> None:
+        self.pid = 12345
+        self.exit_on_wait = exit_on_wait
+        self.waited: list[float | None] = []
+
+    def poll(self):
+        return None
+
+    def wait(self, timeout=None):
+        self.waited.append(timeout)
+        if self.exit_on_wait:
+            return 0
+        raise subprocess.TimeoutExpired("process", timeout or 0)
+
+
+def test_terminate_tree_accepts_an_owned_handle_that_exited_after_a_taskkill_error(monkeypatch) -> None:
+    # taskkill /T exits non-zero when an intermediate (e.g. a venv launcher
+    # trampoline) already exited while the tree was being walked, even though
+    # the owned target is gone. The handle confirms the exit.
+    monkeypatch.setattr(tree, "terminate_pid", lambda pid: False)
+    handle = _OwnedHandle(exit_on_wait=True)
+
+    assert tree.terminate_tree(handle) is True
+    assert handle.waited == [tree._TASKKILL_CONFIRM_WAIT_S]
+
+
+def test_terminate_tree_reports_failure_when_the_owned_handle_still_runs(monkeypatch) -> None:
+    monkeypatch.setattr(tree, "terminate_pid", lambda pid: False)
+    handle = _OwnedHandle(exit_on_wait=False)
+
+    assert tree.terminate_tree(handle) is False
+    assert handle.waited == [tree._TASKKILL_CONFIRM_WAIT_S]
+
+
+def test_terminate_tree_leaves_an_already_exited_handle_alone(monkeypatch) -> None:
+    called: list[int] = []
+    monkeypatch.setattr(tree, "terminate_pid", lambda pid: called.append(pid) or True)
+
+    class _Exited:
+        pid = 12345
+        def poll(self):
+            return 0
+
+    assert tree.terminate_tree(_Exited()) is True
+    assert called == []
+
+
 def test_windows_termination_reports_a_missing_taskkill(monkeypatch, recording_runner) -> None:
     monkeypatch.setattr(tree, "IS_WINDOWS", True)
     recording_runner.script(["taskkill"], raises=FileNotFoundError("no taskkill"))
@@ -286,9 +336,15 @@ def test_terminate_tree_ends_a_real_process_and_its_child(tmp_path) -> None:
         [sys.executable, "-c", parent], new_session=True, runner=SubprocessRunner(),
     )
     deadline = time.monotonic() + 30
-    while not marker.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    child_pid = int(marker.read_text())
+    child_pid: int | None = None
+    while time.monotonic() < deadline and child_pid is None:
+        try:
+            # The marker file exists as soon as the parent opens it, before
+            # the pid text is flushed; only a complete integer is usable.
+            child_pid = int(marker.read_text())
+        except (OSError, ValueError):
+            time.sleep(0.05)
+    assert child_pid is not None
 
     assert tree.terminate_tree(handle) is True
     handle.wait(timeout=10)
