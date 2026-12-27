@@ -394,3 +394,70 @@ def test_namespace_lookup_is_bounded_to_task_assignments(task_store):
         assert any("task_id=? AND is_namespace=?" in plan for plan in plans)
     finally:
         conn.close()
+
+
+def test_namespace_inventory_counts_each_task_once_per_ancestor(task_store):
+    insert_tasks(task_store, [{"task_id": "one"}, {"task_id": "two"}, {"task_id": "three"}])
+    with task_store.transaction() as conn:
+        conn.executemany("INSERT INTO task_tags VALUES (?, ?, 1)", [
+            ("one", "work/ecg/lead"), ("one", "work/ecg/label"), ("one", "work"),
+            ("two", "work/ecg"), ("three", "work/other"),
+        ])
+    tree = {item["path"]: item for item in read_workspace(task_store)["namespace_tree"]}
+    assert tree["work"] == {
+        "path": "work", "parent": None, "label": "work", "count": 3, "direct_count": 1,
+    }
+    assert tree["work/ecg"] == {
+        "path": "work/ecg", "parent": "work", "label": "ecg", "count": 2, "direct_count": 1,
+    }
+    assert tree["work/ecg/lead"]["count"] == 1 and tree["work/ecg/lead"]["direct_count"] == 1
+    assert tree["work/other"]["count"] == 1 and tree["work/other"]["direct_count"] == 1
+
+
+def test_namespace_inventory_drives_from_scoped_tasks_into_task_index(task_store, monkeypatch):
+    # Guard the access pattern: scanning every namespace assignment in the
+    # store (the historical join order) made the inventory grow with the whole
+    # collection instead of the filtered scope.
+    insert_tasks(task_store, [{"task_id": "one"}])
+    with task_store.transaction() as conn:
+        conn.execute("INSERT INTO task_tags VALUES ('one','work/ecg',1)")
+    statements: list[str] = []
+    original = task_store.connect_readonly
+
+    def connect():
+        conn = original()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(task_store, "connect_readonly", connect)
+    read_workspace(task_store, WorkspaceQuery(statuses=()))
+    inventory_sql = next(
+        statement for statement in statements
+        if "FROM task_tags nt" in statement and "nt.is_namespace = 1" in statement
+        and "ORDER BY nt.task_id" in statement
+    )
+    monkeypatch.undo()
+    conn = task_store.connect_readonly()
+    try:
+        plans = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + inventory_sql)]
+    finally:
+        conn.close()
+    assert any("task_id=? AND is_namespace=?" in plan for plan in plans)
+    assert not any("idx_task_tags_ns" in plan for plan in plans)
+
+
+def test_context_options_match_json_each_text_semantics(task_store):
+    insert_tasks(task_store, [
+        {"task_id": "a", "agent_required_contexts": '["research", "vault", 3, null]'},
+        {"task_id": "b", "agent_required_contexts": '["vault"]',
+         "user_required_contexts": '{"slot": "email", "n": 1}'},
+        {"task_id": "c", "agent_required_contexts": '"scalar"'},
+        {"task_id": "d", "agent_required_contexts": "not json",
+         "user_required_contexts": "[1, 2]"},
+        {"task_id": "e", "user_required_contexts": '["email", "research"]'},
+    ])
+    options = read_workspace(task_store)["options"]["contexts"]
+    assert options == [
+        {"value": value, "label": value}
+        for value in ("email", "research", "scalar", "vault")
+    ]
