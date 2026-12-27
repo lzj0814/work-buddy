@@ -80,3 +80,121 @@ def test_log_with_non_ascii_under_cp1252_does_not_crash(monkeypatch, tmp_path):
     raw = fake_stdout.buffer.getvalue()
     assert raw, "no bytes written - handler chain may be broken"
     raw.decode("utf-8")  # raises if not valid utf-8
+
+
+# ---------------------------------------------------------------------------
+# Secret redaction
+# ---------------------------------------------------------------------------
+
+from work_buddy.logging_config import redact_secrets  # noqa: E402
+
+
+@pytest.mark.parametrize("raw,secret", [
+    ("authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+     "eyJhbGciOiJIUzI1NiJ9"),
+    ("OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456", "sk-proj-abcdefghijklmnopqrstuvwxyz123456"),
+    ("model key sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"),
+    ("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 rejected", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+    ("pat github_pat_11ABCDEFG0123456789_abcdefghijklmnop", "github_pat_11ABCDEFG0123456789_abcdefghijklmnop"),
+    ("slack xoxb-1234567890-abcdefghijkl", "xoxb-1234567890-abcdefghijkl"),
+    ("aws AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+    ("bot 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+    ("postgres://admin:s3cr3tpass@db.internal:5432/app", "s3cr3tpass"),
+    ("clone https://user:supersecrettoken@github.com/org/repo.git", "supersecrettoken"),
+    ("api_key=abcd1234efgh&x=1", "abcd1234efgh"),
+    ("password: hunter2hunter2", "hunter2hunter2"),
+    ("private_key: abcdef0123456789", "abcdef0123456789"),
+    ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----", "MIIEow"),
+])
+def test_redact_secrets_removes_credentials(raw, secret):
+    redacted = redact_secrets(raw)
+    assert secret not in redacted
+    assert "[REDACTED]" in redacted
+
+
+@pytest.mark.parametrize("text", [
+    "Researched token budget for 3 tasks",
+    "task_id=abc123 status=done",
+    "Cloned https://github.com/org/repo.git at commit abcdef",
+    "Refreshed 2 tokens; password prompt dismissed by user",
+    "level=PASS score: 95 reason=ok",
+])
+def test_redact_secrets_leaves_ordinary_text_untouched(text):
+    assert redact_secrets(text) == text
+
+
+def test_logged_messages_and_exceptions_are_redacted_on_disk(monkeypatch, tmp_path):
+    monkeypatch.setattr(logging_config, "_get_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(sys, "stdout", _cp1252_stream())
+    log = logging_config.get_logger("work_buddy.test.redaction")
+    secret = "sk-live-1234567890abcdefghijklmnop"
+    log.info("calling provider with key=%s", secret)
+    try:
+        raise RuntimeError(f"upstream rejected api_key={secret}")
+    except RuntimeError:
+        log.exception("request failed")
+    for handler in logging.getLogger("work_buddy").handlers:
+        handler.flush()
+    content = (tmp_path / "work_buddy.log").read_text(encoding="utf-8")
+    assert secret not in content
+    assert "request failed" in content
+    assert content.count("[REDACTED]") >= 2
+
+
+# ---------------------------------------------------------------------------
+# Secret redaction
+# ---------------------------------------------------------------------------
+
+from work_buddy.logging_config import redact_secrets  # noqa: E402
+
+
+@pytest.mark.parametrize("raw,secret", [
+    ("authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+     "eyJhbGciOiJIUzI1NiJ9"),
+    ("OPENAI_API_KEY=sk-proj-abcdefghijklmnopqrstuvwxyz123456", "sk-proj-abcdefghijklmnopqrstuvwxyz123456"),
+    ("model key sk-ant-api03-abcdefghijklmnopqrstuvwxyz", "sk-ant-api03-abcdefghijklmnopqrstuvwxyz"),
+    ("token ghp_abcdefghijklmnopqrstuvwxyz0123456789 rejected", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"),
+    ("pat github_pat_11ABCDEFG0123456789_abcdefghijklmnop", "github_pat_11ABCDEFG0123456789_abcdefghijklmnop"),
+    ("slack xoxb-1234567890-abcdefghijkl", "xoxb-1234567890-abcdefghijkl"),
+    ("aws AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+    ("bot 123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw", "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+    ("postgres://admin:s3cr3tpass@db.internal:5432/app", "s3cr3tpass"),
+    ("clone https://user:supersecrettoken@github.com/org/repo.git", "supersecrettoken"),
+    ("api_key=abcd1234efgh&x=1", "abcd1234efgh"),
+    ("password: hunter2hunter2", "hunter2hunter2"),
+    ("private_key: abcdef0123456789", "abcdef0123456789"),
+    ("-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----", "MIIEow"),
+])
+def test_redact_secrets_removes_credentials(raw, secret):
+    redacted = redact_secrets(raw)
+    assert secret not in redacted
+    assert "[REDACTED]" in redacted
+
+
+@pytest.mark.parametrize("text", [
+    "Researched token budget for 3 tasks",
+    "task_id=abc123 status=done",
+    "Cloned https://github.com/org/repo.git at commit abcdef",
+    "Refreshed 2 tokens; password prompt dismissed by user",
+    "level=PASS score: 95 reason=ok",
+])
+def test_redact_secrets_leaves_ordinary_text_untouched(text):
+    assert redact_secrets(text) == text
+
+
+def test_logged_messages_and_exceptions_are_redacted_on_disk(monkeypatch, tmp_path):
+    monkeypatch.setattr(logging_config, "_get_log_dir", lambda: tmp_path)
+    monkeypatch.setattr(sys, "stdout", _cp1252_stream())
+    log = logging_config.get_logger("work_buddy.test.redaction")
+    secret = "sk-live-1234567890abcdefghijklmnop"
+    log.info("calling provider with key=%s", secret)
+    try:
+        raise RuntimeError(f"upstream rejected api_key={secret}")
+    except RuntimeError:
+        log.exception("request failed")
+    for handler in logging.getLogger("work_buddy").handlers:
+        handler.flush()
+    content = (tmp_path / "work_buddy.log").read_text(encoding="utf-8")
+    assert secret not in content
+    assert "request failed" in content
+    assert content.count("[REDACTED]") >= 2
