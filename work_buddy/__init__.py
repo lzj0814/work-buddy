@@ -15,9 +15,29 @@ import os as _os
 # different value remains authoritative.
 _os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
-from importlib.metadata import PackageNotFoundError, version
+_VERSION: str | None = None
 
-try:
-    __version__ = version("work-buddy")
-except PackageNotFoundError:  # running from a source tree that was never installed
-    __version__ = "0.0.0"
+
+def _resolve_version() -> str:
+    """Read the installed distribution version on first use, not at import.
+
+    ``importlib.metadata.version`` scans every ``sys.path`` entry for metadata;
+    doing that on package import added ~100 ms to every CLI and service start
+    even when nothing asked for the version.
+    """
+    global _VERSION
+    if _VERSION is None:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            _VERSION = version("work-buddy")
+        except PackageNotFoundError:  # source tree that was never installed
+            _VERSION = "0.0.0"
+    return _VERSION
+
+
+def __getattr__(name: str) -> str:
+    """PEP 562 lazy attribute: ``work_buddy.__version__`` / from-import."""
+    if name == "__version__":
+        return _resolve_version()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
