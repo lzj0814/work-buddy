@@ -55,7 +55,12 @@ from work_buddy.truth.provenance import (
     attestation_canonical_sha256_from_record,
     validate_attestation_components,
 )
-from work_buddy.truth.store import TruthStore
+from work_buddy.truth.store import (
+    TruthStore,
+    blob_file_exists,
+    read_blob_file_bytes,
+)
+from work_buddy.utils.fs_path import fs_path
 
 
 FORMAT_NAME = "work-buddy.truth-ledger"
@@ -4662,7 +4667,7 @@ def _collect_export_bundle(
                 digest = str(row["content_sha256"])
                 path = store.resolve_blob_path(str(row["content_path"]))
                 try:
-                    content = path.read_bytes()
+                    content = read_blob_file_bytes(path)
                 except OSError as exc:
                     raise TruthExportError(
                         f"live evidence blob is unavailable: {path}"
@@ -4681,7 +4686,7 @@ def _collect_export_bundle(
                     # runtime/ update log is never serialized (PRD section 5).
                     path = store.resolve_blob_path("blobs/" + digest)
                     try:
-                        content = path.read_bytes()
+                        content = read_blob_file_bytes(path)
                     except OSError as exc:
                         raise TruthExportError(
                             f"live ydoc snapshot blob is unavailable: {path}"
@@ -4706,9 +4711,9 @@ def _collect_export_bundle(
                     and source_digest not in blobs
                 ):
                     path = store.resolve_blob_path("blobs/" + source_digest)
-                    if path.exists():
+                    if blob_file_exists(path):
                         try:
-                            content = path.read_bytes()
+                            content = read_blob_file_bytes(path)
                         except OSError as exc:
                             raise TruthExportError(
                                 f"retained import source blob is unavailable: {path}"
@@ -4726,7 +4731,7 @@ def _collect_export_bundle(
                     digest = str(item.record[field])
                     path = store.resolve_blob_path("blobs/" + digest)
                     try:
-                        content = path.read_bytes()
+                        content = read_blob_file_bytes(path)
                     except OSError as exc:
                         raise TruthExportError(
                             f"document version blob is unavailable: {path}"
@@ -4743,7 +4748,7 @@ def _collect_export_bundle(
                     digest = str(item.record[field])
                     path = store.resolve_blob_path("blobs/" + digest)
                     try:
-                        content = path.read_bytes()
+                        content = read_blob_file_bytes(path)
                     except OSError as exc:
                         raise TruthExportError(
                             f"action snapshot blob is unavailable: {path}"
@@ -4890,7 +4895,7 @@ def _read_objects(
         payload = bytes(source)
     else:
         try:
-            payload = Path(source).expanduser().resolve().read_bytes()
+            payload = read_blob_file_bytes(Path(source).expanduser())
         except OSError as exc:
             raise TruthImportError(f"cannot read truth export: {source}") from exc
     try:
@@ -5412,7 +5417,7 @@ def _build_staged_store(
             expected_document_ids=document_ids,
         )
     result = export_store(staged)
-    reproduced = result.path.read_bytes()
+    reproduced = read_blob_file_bytes(result.path)
     if bundle.source_format_version >= 11:
         if reproduced != _serialize_bundle(bundle):
             raise TruthImportError("staged store does not reproduce the validated export")
@@ -5446,7 +5451,7 @@ def _build_staged_store(
 
 
 def _remove_staging(container: Path, allowed_parent: Path) -> None:
-    if not container.exists():
+    if not os.path.exists(fs_path(container)):
         return
     resolved = container.resolve()
     parent = allowed_parent.resolve()
@@ -5454,7 +5459,7 @@ def _remove_staging(container: Path, allowed_parent: Path) -> None:
         _IMPORT_STAGING_PREFIX
     ):
         raise RuntimeError("refusing to remove an unexpected import staging path")
-    shutil.rmtree(resolved)
+    shutil.rmtree(fs_path(resolved))
 
 
 def _canonical_import_target(target: str | Path) -> StorePaths:
@@ -5499,7 +5504,7 @@ def _parse_causality_recovery_source(
         payload = bytes(source)
     else:
         try:
-            payload = Path(source).expanduser().resolve().read_bytes()
+            payload = read_blob_file_bytes(Path(source).expanduser())
         except OSError as exc:
             raise TruthImportError("cannot read document causality recovery payload") from exc
     if expected_sha256 is not None:

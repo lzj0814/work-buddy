@@ -489,6 +489,17 @@ def _valid_digest(value: str, label: str = "SHA-256") -> str:
     return value.strip().lower()
 
 
+def blob_file_exists(path: Path) -> bool:
+    """Return whether a resolved blob path exists, tolerating Windows long paths."""
+    return os.path.exists(fs_path(path))
+
+
+def read_blob_file_bytes(path: Path) -> bytes:
+    """Read one resolved blob file, tolerating Windows long paths."""
+    with open(fs_path(path), "rb") as handle:
+        return handle.read()
+
+
 def _valid_record_id(value: str, label: str) -> str:
     if not isinstance(value, str):
         raise InvariantViolation(f"{label} must be a 32-character hexadecimal id")
@@ -1605,10 +1616,9 @@ class TruthStore:
             raise InvariantViolation("blob bytes do not match content_sha256")
         relative = f"blobs/{expected}"
         path = self.resolve_blob_path(relative)
-        if os.path.exists(fs_path(path)):
+        if blob_file_exists(path):
             try:
-                with open(fs_path(path), "rb") as handle:
-                    existing = handle.read()
+                existing = read_blob_file_bytes(path)
             except OSError as exc:
                 raise InvariantViolation(
                     f"could not read existing blob {path}"
@@ -1620,8 +1630,7 @@ class TruthStore:
             return relative, False
         try:
             atomic_write_bytes(path, data)
-            with open(fs_path(path), "rb") as handle:
-                written = handle.read()
+            written = read_blob_file_bytes(path)
         except OSError as exc:
             self._unlink_blob_file(path)
             raise InvariantViolation(
@@ -1914,8 +1923,7 @@ class TruthStore:
                     "evidence content_path does not match content_sha256"
                 )
             try:
-                with open(fs_path(path), "rb") as handle:
-                    data = handle.read()
+                data = read_blob_file_bytes(path)
             except OSError as exc:
                 raise InvariantViolation(
                     f"could not read evidence blob {path}"

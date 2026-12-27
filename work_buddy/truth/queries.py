@@ -80,6 +80,8 @@ from work_buddy.truth.store import (
     ClaimRecord,
     EvidenceRecord,
     TruthStore,
+    blob_file_exists,
+    read_blob_file_bytes,
 )
 from work_buddy.truth.source_provenance import (
     CandidateDecisionEventRecord,
@@ -2558,7 +2560,7 @@ def _document_integrity_findings(
                 if target["disposition"] != "blob_cleanup" or digest is None:
                     continue
                 path = store.resolve_blob_path(f"blobs/{digest}")
-                if path.exists() and store.blob_reference_count(
+                if blob_file_exists(path) and store.blob_reference_count(
                     digest, live_only=False
                 ) == 0:
                     add(
@@ -2581,7 +2583,7 @@ def _document_integrity_findings(
         digest = doc["ydoc_snapshot_sha256"]
         if digest:
             path = store.resolve_blob_path(f"blobs/{digest}")
-            if not path.exists():
+            if not blob_file_exists(path):
                 add(
                     "ydoc-snapshot-blob-missing",
                     "document",
@@ -2598,7 +2600,7 @@ def _document_integrity_findings(
             source_digest,
         ) in covered_blob_keys
         source_path = store.resolve_blob_path(f"blobs/{source_digest}")
-        if not source_path.exists():
+        if not blob_file_exists(source_path):
             if source_is_covered:
                 continue
             add(
@@ -2611,7 +2613,7 @@ def _document_integrity_findings(
             )
             continue
         try:
-            source_bytes = source_path.read_bytes()
+            source_bytes = read_blob_file_bytes(source_path)
         except OSError as exc:
             add(
                 "document-source-blob-unreadable",
@@ -2641,7 +2643,7 @@ def _document_integrity_findings(
                 digest,
             ) in covered_blob_keys:
                 continue
-            if not store.resolve_blob_path(f"blobs/{digest}").exists():
+            if not blob_file_exists(store.resolve_blob_path(f"blobs/{digest}")):
                 add(
                     "document-version-blob-missing",
                     "document_version",
@@ -2660,7 +2662,7 @@ def _document_integrity_findings(
                 digest,
             ) in covered_blob_keys:
                 continue
-            if not store.resolve_blob_path(f"blobs/{digest}").exists():
+            if not blob_file_exists(store.resolve_blob_path(f"blobs/{digest}")):
                 add(
                     "action-snapshot-blob-missing",
                     "action_snapshot",
