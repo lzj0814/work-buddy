@@ -67,16 +67,42 @@ workspace under `release-verification/`).
 | MCP after restart | pass | 8 tools; `wb_run("agent_docs", …)` returned 963 chars with no retry |
 | cleanup | pass | `stop_sidecar` → ports 5123–5127 all free; no work-buddy processes left |
 
+## Compiled installer smoke test (Inno Setup 6.7.3)
+
+After the isolated run above, `packaging/windows/work-buddy.iss` was compiled and the
+resulting installer was installed and uninstalled silently on this machine. No
+work-buddy install and no `%LOCALAPPDATA%\work-buddy` / `%USERPROFILE%\work-buddy`
+directory existed beforehand; everything the test created was removed or moved aside
+afterwards.
+
+| Step | Command / artifact | Result |
+|---|---|---|
+| Compile | `ISCC.exe /DAppVersion=0.2.0 packaging\windows\work-buddy.iss` (Inno Setup 6.7.3, installed via winget) on a clean detached worktree at `b7e81eff` holding the branch's `dashboard-react/dist`, `build_payload.py` output (101 MB) and vendored `uv.exe` 0.11.26 | `Successful compile (41.406 sec)` → `dist\work-buddy-0.2.0-setup.exe`, 25,497,513 bytes, SHA-256 `2803144cbf15d414966cd99c23c62c09adf31f3fb40600973c9d864446a90572` |
+| Silent install | `work-buddy-0.2.0-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=%TEMP%\wb-rel\install /TASKS="harness_none" /LOG=…` | exit 0; setup log `Installation process succeeded`; files laid out (`.venv`, `vendor\bootstrap.ps1`, `bin\wbuddy.cmd`, `config.yaml`, `data\`) |
+| Bootstrap run by installer | `powershell -File {app}\vendor\bootstrap.ps1 -AppHome … -Data %LOCALAPPDATA%\work-buddy -Uv …\uv.exe -Harness "" -Tray 0` | `Process exit code: 0` in 2m11s; transcript: uv installed CPython 3.11.15, venv created, dependencies installed, `Provisioned work-buddy home`, `Sidecar started. (pid=7608)`, `Registered scheduled task 'WB-Sidecar'`; markers `.install-ok` and `.autostart-ok` written |
+| Runtime after install | sidecar session log + `runtime\service_logs\*` | messaging `:5123`, dashboard, embedding and MCP gateway started; `service-heartbeat: ok — 4/4 healthy`; scheduled jobs (`vault-index-rebuild`, `ir-index-rebuild`, `task-creation-reconcile`, …) ran for ~7 minutes; only expected warning: no embedding model download (optional, offline) |
+| Machine integration | scheduled task, user PATH, Start menu | `WB-Sidecar` task (Ready) → `{app}\.venv\Scripts\pythonw.exe -m work_buddy.sidecar`; `HKCU\Environment\Path` gained `<install>\bin`; Start-menu folder and `HKCU\…\Uninstall\{8F3E2A10-…}_is1` created |
+| Silent uninstall | `{app}\unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=…` | exit 0; `Uninstallation process succeeded`; `{app}` removed including `.venv`; `%LOCALAPPDATA%\work-buddy\uv` removed; `WB-Sidecar` task absent; user PATH byte-identical to the pre-install snapshot; uninstall key and Start-menu folder gone; no `python`/`pythonw`/`wbuddy` processes left; `%LOCALAPPDATA%\work-buddy` (5.3 MB: agents, db, logs, caches) preserved by design |
+| Machine restored | — | the test-created `%LOCALAPPDATA%\work-buddy` was moved to `%TEMP%\wb-rel\post-uninstall-data`; the throwaway install directory was deleted by the uninstaller |
+
+Not exercised: the interactive wizard pages (silent mode only), a repair install over
+an existing installation, the tray task (not selected; `-Tray 0`), reboot/login
+auto-start execution (the task was registered and removed, not logged out/in), and the
+clean-VM matrix of the release CI.
+
+Evidence (workspace, outside the repository): `release-verification/work-buddy-0.2.0-setup.exe`,
+`installer-iscc.log`, `installer-setup-install.log`, `installer-setup-uninstall.log`.
+
 ## Not covered by this run
 
-- **Installer executable**: Inno Setup 6 (`ISCC.exe`) is not installed on this
-  machine, so `packaging/windows/work-buddy.iss` was not compiled into
-  `work-buddy-0.2.0-setup.exe` and the wizard install/repair/uninstall flow was not
-  executed. The payload and every bootstrap step the installer drives were exercised
-  directly instead; producing and smoke-testing the `.exe` belongs to the release CI
-  or a clean VM.
-- **Machine integration**: PATH shim, login auto-start task, tray icon, and
-  `wbuddy uninstall` were intentionally excluded from the isolated run.
+- **Installer wizard UI**: the compiled installer was exercised in silent mode only
+  (previous section); interactive wizard pages, repair install, and login auto-start
+  execution were not checked. The earlier isolated run below did not use the `.exe` at
+  all; it drove the payload and bootstrap steps directly.
+- **Machine integration in the isolated run**: PATH shim, login auto-start task, tray
+  icon, and `wbuddy uninstall` were intentionally excluded there; the compiled-installer
+  smoke test covered PATH shim, auto-start task registration and `wbuddy uninstall`,
+  but not the tray icon.
 - **Model-backed features**: no Anthropic key or local model was configured, so LLM
   calls, embedding-backed search, and agent harness projection were not exercised.
 - **Fresh-install task editing**: native task mutations stay fenced until the

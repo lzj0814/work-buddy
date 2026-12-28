@@ -226,7 +226,8 @@ notification, 1 transaction), 40.4×. Re-measured as a baseline record, not as a
 | Dashboard `npm test` (vitest) | 3 failed / 2,226 passed / 15 skipped (2,229) | 264 files passed, 2,231 tests passed, 0 failed |
 | Dashboard `npm run build` | pass (12.4 s, chunk-size warning for `vendor-react` 1,249.55 kB) | pass (10.57 s, same chunk warning) |
 | Playwright E2E | not run (no browser binaries / live stack) | not run |
-| Isolated install + runtime (`docs/deployment-verification.md`) | not performed | **14 / 14 checks passed** on a simulated install built from a clean `5eec2175` worktree: provision + sidecar start, dashboard `/app` + context + tasks API, MCP gateway `wb_init`/`wb_search`/`wb_run("agent_docs")`, settings write via dashboard → `settings.db`, sidecar stop/restart, value persisted after restart, clean teardown. Inno Setup is not installed here, so the `.exe` wizard itself was not compiled/run. |
+| Isolated install + runtime (`docs/deployment-verification.md`) | not performed | **14 / 14 checks passed** on a simulated install built from a clean `5eec2175` worktree: provision + sidecar start, dashboard `/app` + context + tasks API, MCP gateway `wb_init`/`wb_search`/`wb_run("agent_docs")`, settings write via dashboard → `settings.db`, sidecar stop/restart, value persisted after restart, clean teardown. The `.exe` installer itself was compiled and smoke-tested separately (next row). |
+| Compiled Windows installer (`ISCC.exe` 6.7.3, `packaging/windows/work-buddy.iss` on a clean `b7e81eff` worktree) | not built | `work-buddy-0.2.0-setup.exe` built (41.4 s, 25,497,513 bytes, SHA-256 `2803144c…0572`); silent install → setup exit 0, bootstrap exit 0 in 2m11s (`.install-ok`, `.autostart-ok`, `WB-Sidecar` task, PATH shim, sidecar with 4/4 services healthy); silent uninstall → install dir, managed `uv`, task, PATH shim, Start-menu folder and uninstall key removed, `%LOCALAPPDATA%\work-buddy` data (5.3 MB) preserved, user PATH restored byte-identical. Interactive wizard pages / repair install not exercised. Details: `docs/deployment-verification.md`. |
 
 Clean-environment note: the sandbox injects a `sitecustomize.py` through `PYTHONPATH`
 that routes every Python `unlink` through a per-turn bulk-delete guard and raises
@@ -237,22 +238,26 @@ the repository; the full suite then completes with 0 failures as shown above.
 
 ## 11. Not verified / remaining work
 
-- Live verification of MCP gateway, sidecar daemon, workflows, Telegram, Calendar, Chrome,
-  Obsidian, Hindsight, and model providers was not performed in this environment.
-- No browser-driven UX or accessibility verification (Playwright/axe) was run.
-- `docs/handbook/*` and the generated `mkdocs.yml` nav were not regenerated
-  (`python -m work_buddy.knowledge.docs_gen --write`); knowledge units were updated by hand.
+- Live verification of workflows, Telegram, Calendar, Chrome, Obsidian, Hindsight, and
+  model providers was not performed in this environment. The MCP gateway, sidecar
+  daemon, dashboard and settings storage were exercised by the isolated and installer
+  runs (`docs/deployment-verification.md`), without an LLM key or local model.
+- No browser-driven UX or accessibility verification (Playwright/axe) was run; the
+  dashboard was checked over HTTP (`/app`, `/api/dashboard/context`, `/api/tasks/*`,
+  `/api/settings/values`), not rendered in a browser.
+- `docs/handbook/*` and the `mkdocs.yml` nav were regenerated with
+  `python -m work_buddy.knowledge.docs_gen --write` (`359b05a0`: 526 pages, 43 nav
+  sections; adds the missing Process Execution page, drops two dead Lab Update entries).
+  No `mkdocs build --strict` link check was run.
 - Release publication and merging are intentionally not done; the branch is ready for
-  review as a pull request.
-- `packaging/windows/work-buddy.iss` was not compiled (`ISCC.exe` is not installed on
-  this machine); the installer payload, isolated venv bootstrap, and provisioning were
-  exercised directly instead (`docs/deployment-verification.md`). Machine integration
-  (PATH shim, login auto-start, tray) and uninstall were excluded from that isolated run.
-- `tests/unit/test_websearch_skills.py::test_ops_registered` failed once in an earlier
-  clean full run and passes standalone and in the final clean run; not investigated
-  further (pre-existing order-dependent flake, untouched by this change set).
+  review as a pull request. The installer artifact was smoke-tested silently on this
+  machine; interactive wizard pages, repair install, tray task and login auto-start
+  execution were not exercised, and the release CI matrix (Linux/macOS) was not run.
 - Some numeric `toLocaleString()` calls still follow the host locale for thousands
   grouping; left as-is (not a date/time display and covered by an existing test).
+- Resolved during this pass: `tests/unit/test_websearch_skills.py::test_ops_registered`
+  was order-dependent (it relied on an import side effect after other tests called
+  `clear_ops()`); it now reloads the op module when its ops are absent (`635904fe`).
 
 ## 12. Commits on this branch
 
@@ -271,4 +276,7 @@ the repository; the full suite then completes with 0 failures as shown above.
 | `b93deed4` | fix(truth): keep export, import, and integrity blob checks working past MAX_PATH |
 | `09244f3d` | fix(process): confirm taskkill races on the owned handle, not the raw pid |
 | `5eec2175` | docs: update the upgrade report with follow-up fixes and clean-suite results |
-| (docs commit) | docs: add isolated install verification (`docs/deployment-verification.md`) |
+| `b7e81eff` | docs: add isolated install verification (`docs/deployment-verification.md`) |
+| `359b05a0` | docs: regenerate the handbook nav from the knowledge store |
+| `635904fe` | test(websearch): decouple op registration test from registry clears |
+| (docs commit) | docs: record the compiled installer smoke test and refresh remaining-work list |
