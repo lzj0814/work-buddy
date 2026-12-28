@@ -238,29 +238,44 @@ def _namespace_inventory(
     # The picker follows every other filter; selecting a namespace must still
     # leave matching alternatives available. Manage namespaces has its own
     # complete inventory. Fetch only matching assignment identities and names.
-    # Building the ancestor sets
-    # here avoids SQLite repeatedly materializing/sorting the same recursive
-    # paths (one row per task per ancestor) while retaining unique task counts.
+    # Driving from the scoped task ids into the (task_id, is_namespace, tag)
+    # index avoids scanning every namespace assignment in the store. Rows for
+    # one task arrive together, so ancestor sets are folded per task and only
+    # integer counters are kept per path (no per-path task-id sets).
     rows = conn.execute(
-        f"WITH scoped AS MATERIALIZED (SELECT t.task_id FROM task_metadata t WHERE {where}) "
-        "SELECT nt.task_id, nt.tag "
-        "FROM task_tags nt JOIN scoped s ON s.task_id = nt.task_id "
-        "WHERE nt.is_namespace = 1 AND nt.tag != ''", params
+        "SELECT nt.task_id, nt.tag FROM task_tags nt "
+        "WHERE nt.task_id IN (SELECT t.task_id FROM task_metadata t WHERE "
+        f"{where}) AND nt.is_namespace = 1 AND nt.tag != '' "
+        "ORDER BY nt.task_id", params
     )
-    members: dict[str, set[str]] = {}
-    direct: dict[str, set[str]] = {}
+    members: dict[str, int] = {}
+    direct: dict[str, int] = {}
+    current: str | None = None
+    ancestors: set[str] = set()
+    exact: set[str] = set()
+
+    def fold() -> None:
+        if current is None:
+            return
+        for path in ancestors:
+            members[path] = members.get(path, 0) + 1
+        for path in exact:
+            direct[path] = direct.get(path, 0) + 1
+
     for row in rows:
-        segments = str(row["tag"]).split("/")
+        task_id = str(row["task_id"])
+        if task_id != current:
+            fold()
+            current, ancestors, exact = task_id, set(), set()
+        tag = str(row["tag"])
+        segments = tag.split("/")
         for length in range(1, len(segments) + 1):
-            path = "/".join(segments[:length])
-            members.setdefault(path, set())
-            direct.setdefault(path, set())
-            members[path].add(row["task_id"])
-            if length == len(segments):
-                direct[path].add(row["task_id"])
+            ancestors.add("/".join(segments[:length]))
+        exact.add(tag)
+    fold()
     inventory = {
-        path: {"path": path, "count": len(task_ids), "direct_count": len(direct[path])}
-        for path, task_ids in members.items()
+        path: {"path": path, "count": count, "direct_count": direct.get(path, 0)}
+        for path, count in members.items()
     }
     # Keep zero-result selections reachable so they can be removed, including
     # every ancestor needed to render their hierarchy and exact path spelling.
@@ -292,6 +307,33 @@ def _namespace_options(conn: sqlite3.Connection) -> list[str]:
         segments = str(row["tag"]).split("/")
         paths.update("/".join(segments[:length]) for length in range(1, len(segments) + 1))
     return sorted(paths, key=lambda path: (path.casefold(), path))
+
+
+def _context_options(conn: sqlite3.Connection) -> list[str]:
+    """Distinct context strings across every task, in SQLite's ORDER BY 1 order.
+
+    Deduplicating the raw JSON columns in SQLite and decoding each distinct
+    value once avoids running ``json_each`` over every row of the table.
+    """
+    values: set[str] = set()
+    for row in conn.execute(
+        "SELECT DISTINCT agent_required_contexts, user_required_contexts FROM task_metadata "
+        "WHERE agent_required_contexts IS NOT NULL OR user_required_contexts IS NOT NULL"
+    ):
+        for raw in (row[0], row[1]):
+            if not raw:
+                continue
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parsed, str):
+                values.add(parsed)
+            elif isinstance(parsed, list):
+                values.update(value for value in parsed if isinstance(value, str))
+            elif isinstance(parsed, dict):
+                values.update(value for value in parsed.values() if isinstance(value, str))
+    return sorted(values)
 
 
 def _project_inventory(
@@ -410,14 +452,7 @@ def read_workspace(
             "SELECT DISTINCT contract FROM task_metadata WHERE NULLIF(contract, '') IS NOT NULL "
             "ORDER BY contract COLLATE NOCASE, contract"
         )]
-        contexts = [str(row[0]) for row in conn.execute(
-            "SELECT DISTINCT j.value FROM task_metadata t, "
-            "json_each(CASE WHEN json_valid(t.agent_required_contexts) "
-            "THEN t.agent_required_contexts ELSE '[]' END) j WHERE j.type = 'text' "
-            "UNION SELECT DISTINCT j.value FROM task_metadata t, "
-            "json_each(CASE WHEN json_valid(t.user_required_contexts) "
-            "THEN t.user_required_contexts ELSE '[]' END) j WHERE j.type = 'text' ORDER BY 1"
-        )]
+        contexts = _context_options(conn)
         option = lambda value: {"value": value, "label": value}
         return {
             "collection_revision": revision,

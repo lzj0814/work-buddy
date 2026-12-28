@@ -6,7 +6,7 @@ with ``npm install && npm run build``. Content assertions skip with a clear
 message when the build output is absent, so CI without Node still passes.
 
 Pins: ``GET /app`` and safe single-segment history routes serve the built
-shell no-store and titled "work-buddy dashboard"; the hashed Vite assets
+shell no-store and titled "work-buddy"; the hashed Vite assets
 serve from ``/app/assets/`` with an immutable cache policy and a JavaScript
 MIME type; traversal is rejected; and the not-built state is a helpful 404,
 not a stack trace.
@@ -77,7 +77,7 @@ def test_app_route_serves_shell_no_store(client):
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("Content-Type", "")
     body = resp.get_data(as_text=True)
-    assert "work-buddy dashboard" in body
+    assert "<title>work-buddy</title>" in body
     cc = resp.headers.get("Cache-Control", "")
     assert "no-store" in cc
 
@@ -92,7 +92,7 @@ def test_app_journal_history_route_serves_shell_no_store(client):
     resp = client.get("/app/journal")
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("Content-Type", "")
-    assert "work-buddy dashboard" in resp.get_data(as_text=True)
+    assert "<title>work-buddy</title>" in resp.get_data(as_text=True)
     assert "no-store" in resp.headers.get("Cache-Control", "")
 
 
@@ -108,7 +108,7 @@ def test_app_settings_section_history_route_serves_shell_no_store(client):
     resp = client.get("/app/settings/accessibility")
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("Content-Type", "")
-    assert "work-buddy dashboard" in resp.get_data(as_text=True)
+    assert "<title>work-buddy</title>" in resp.get_data(as_text=True)
     assert "no-store" in resp.headers.get("Cache-Control", "")
 
 
@@ -126,7 +126,7 @@ def test_app_nested_settings_history_routes_serve_shell_no_store(client, path):
     resp = client.get(path)
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("Content-Type", "")
-    assert "work-buddy dashboard" in resp.get_data(as_text=True)
+    assert "<title>work-buddy</title>" in resp.get_data(as_text=True)
     assert "no-store" in resp.headers.get("Cache-Control", "")
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -18,6 +19,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from work_buddy.artifacts.io import atomic_write_bytes
+from work_buddy.utils.fs_path import fs_path
 from work_buddy.storage.read_only import process_read_only
 from work_buddy.backups.source_foundation_restore import (
     require_source_foundation_writable,
@@ -485,6 +487,17 @@ def _valid_digest(value: str, label: str = "SHA-256") -> str:
     if not isinstance(value, str) or not _SHA256_RE.fullmatch(value.strip().lower()):
         raise InvariantViolation(f"{label} must be a 64-character hexadecimal digest")
     return value.strip().lower()
+
+
+def blob_file_exists(path: Path) -> bool:
+    """Return whether a resolved blob path exists, tolerating Windows long paths."""
+    return os.path.exists(fs_path(path))
+
+
+def read_blob_file_bytes(path: Path) -> bytes:
+    """Read one resolved blob file, tolerating Windows long paths."""
+    with open(fs_path(path), "rb") as handle:
+        return handle.read()
 
 
 def _valid_record_id(value: str, label: str) -> str:
@@ -1603,9 +1616,9 @@ class TruthStore:
             raise InvariantViolation("blob bytes do not match content_sha256")
         relative = f"blobs/{expected}"
         path = self.resolve_blob_path(relative)
-        if path.exists():
+        if blob_file_exists(path):
             try:
-                existing = path.read_bytes()
+                existing = read_blob_file_bytes(path)
             except OSError as exc:
                 raise InvariantViolation(
                     f"could not read existing blob {path}"
@@ -1617,18 +1630,36 @@ class TruthStore:
             return relative, False
         try:
             atomic_write_bytes(path, data)
-            written = path.read_bytes()
+            written = read_blob_file_bytes(path)
         except OSError as exc:
-            path.unlink(missing_ok=True)
+            self._unlink_blob_file(path)
             raise InvariantViolation(
                 f"could not write content-addressed blob {path}"
             ) from exc
         if sha256_bytes(written) != expected:
-            path.unlink(missing_ok=True)
+            self._unlink_blob_file(path)
             raise InvariantViolation(
                 f"written content-addressed blob failed verification: {path}"
             )
         return relative, True
+
+    @staticmethod
+    def _unlink_blob_file(path: Path) -> None:
+        """Remove one blob file, tolerating a missing file and long paths.
+
+        Short paths keep going through ``Path.unlink`` so existing callers that
+        intercept deletes at the ``Path`` level (crash-injection tests) still
+        see them; paths that need the Windows extended-length prefix fall
+        through to ``os.unlink``.
+        """
+        key = fs_path(path)
+        if key == str(path):
+            path.unlink(missing_ok=True)
+            return
+        try:
+            os.unlink(key)
+        except FileNotFoundError:
+            pass
 
     def _remove_unreferenced_blob(self, digest: str) -> None:
         """Clean a blob created by a failed store-owned capture."""
@@ -1640,7 +1671,7 @@ class TruthStore:
                 digest, live_only=False, conn=cleanup
             )
             if count == 0:
-                self.resolve_blob_path(f"blobs/{digest}").unlink(missing_ok=True)
+                self._unlink_blob_file(self.resolve_blob_path(f"blobs/{digest}"))
             cleanup.execute("COMMIT")
         except Exception:
             if cleanup.in_transaction:
@@ -1814,7 +1845,7 @@ class TruthStore:
         deleted = False
         try:
             cleanup.execute("BEGIN IMMEDIATE")
-            if not intent.is_file():
+            if not os.path.isfile(fs_path(intent)):
                 cleanup.execute("COMMIT")
                 return False
             count = self.blob_reference_count(
@@ -1822,13 +1853,14 @@ class TruthStore:
             )
             if count == 0:
                 blob = self.resolve_blob_path(f"blobs/{normalized}")
-                existed = blob.exists()
-                blob.unlink(missing_ok=True)
-                deleted = existed and not blob.exists()
+                blob_key = fs_path(blob)
+                existed = os.path.exists(blob_key)
+                self._unlink_blob_file(blob)
+                deleted = existed and not os.path.exists(blob_key)
             # A live reference makes this intent stale.  The future redaction
             # of that reference will enqueue a new request if deletion is then
             # permitted.
-            intent.unlink(missing_ok=True)
+            self._unlink_blob_file(intent)
             cleanup.execute("COMMIT")
         except Exception:
             if cleanup.in_transaction:
@@ -1837,7 +1869,7 @@ class TruthStore:
         finally:
             cleanup.close()
         try:
-            cleanup_dir.rmdir()
+            os.rmdir(fs_path(cleanup_dir))
         except OSError:
             # Another intent (or an interrupted atomic-write temp file) still
             # owns the directory.  A later open will scan it again.
@@ -1849,24 +1881,23 @@ class TruthStore:
 
         require_source_foundation_writable("truth.blob_cleanup_recover")
         cleanup_dir = self._paths.sidecar / _BLOB_CLEANUP_DIRNAME
-        if not cleanup_dir.is_dir():
+        cleanup_key = fs_path(cleanup_dir)
+        if not os.path.isdir(cleanup_key):
             return ()
         try:
-            candidates = sorted(
-                cleanup_dir.iterdir(),
-                key=lambda path: path.name,
-            )
+            names = sorted(os.listdir(cleanup_key))
         except FileNotFoundError:
             return ()
         recovered: list[str] = []
-        for candidate in candidates:
-            if not candidate.is_file() or _SHA256_RE.fullmatch(candidate.name) is None:
+        for name in names:
+            if _SHA256_RE.fullmatch(name) is None or not os.path.isfile(
+                os.path.join(cleanup_key, name)
+            ):
                 continue
-            digest = candidate.name
-            self._finish_blob_cleanup(digest)
-            recovered.append(digest)
+            self._finish_blob_cleanup(name)
+            recovered.append(name)
         try:
-            cleanup_dir.rmdir()
+            os.rmdir(cleanup_key)
         except OSError:
             pass
         return tuple(recovered)
@@ -1892,7 +1923,7 @@ class TruthStore:
                     "evidence content_path does not match content_sha256"
                 )
             try:
-                data = path.read_bytes()
+                data = read_blob_file_bytes(path)
             except OSError as exc:
                 raise InvariantViolation(
                     f"could not read evidence blob {path}"

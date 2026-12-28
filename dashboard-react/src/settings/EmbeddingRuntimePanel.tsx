@@ -84,7 +84,7 @@ function routeLabel(route?: LastRoute | null): string {
 
 function routeTime(at?: number): string | undefined {
   if (typeof at !== "number" || !Number.isFinite(at)) return undefined;
-  return new Date(at * 1000).toLocaleString();
+  return new Date(at * 1000).toLocaleString("en-US");
 }
 
 function remoteModelObservation(

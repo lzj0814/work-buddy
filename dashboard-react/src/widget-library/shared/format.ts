@@ -1,7 +1,7 @@
 export function formatTime(value: string, timezone?: string): string {
   const instant = new Date(value);
   if (!Number.isFinite(instant.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-US", {
     hour: "numeric",
     minute: "2-digit",
     timeZone: timezone,

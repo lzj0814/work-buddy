@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { formatActorLabel } from "./format";
+import { formatActorLabel, formatTime, formatTimeRange } from "./format";
+
+describe("formatTime", () => {
+  it("uses the UI's English 12-hour form regardless of the host locale", () => {
+    expect(formatTime("2026-07-12T04:25:00-04:00", "America/Toronto")).toBe("4:25 AM");
+    expect(formatTime("2026-07-12T16:05:00-04:00", "America/Toronto")).toBe("4:05 PM");
+    expect(formatTimeRange(
+      "2026-07-12T04:25:00-04:00",
+      "2026-07-12T05:00:00-04:00",
+      "America/Toronto",
+    )).toBe("4:25 AM–5:00 AM");
+    expect(formatTimeRange("2026-07-12T04:25:00-04:00", undefined, "America/Toronto")).toBe("4:25 AM");
+  });
+
+  it("returns unparseable input unchanged", () => {
+    expect(formatTime("not-a-date")).toBe("not-a-date");
+  });
+});
 
 describe("formatActorLabel", () => {
   it.each([

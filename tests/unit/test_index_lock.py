@@ -192,3 +192,33 @@ def test_serializes_within_process(tmp_path):
         t.join()
     assert not errors
     assert peak[0] == 1  # mutual exclusion held
+
+
+def test_fs_path_uses_extended_prefix_for_long_windows_paths():
+    long_path = "C:" + os.sep + os.sep.join(["segment" + "x" * 40] * 6) + os.sep + "a.lock"
+    assert len(long_path) >= 240
+    original = index_lock.os.name
+    try:
+        index_lock.os.name = "nt"
+        converted = index_lock._fs_path(long_path)
+        assert converted.startswith("\\\\?\\")
+        assert index_lock._fs_path(converted) == converted  # never double-prefixed
+        short = os.sep.join(["C:", "short", "a.lock"])
+        assert index_lock._fs_path(short) == short
+    finally:
+        index_lock.os.name = original
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows MAX_PATH behaviour")
+def test_lock_roundtrip_when_lock_path_exceeds_max_path(tmp_path):
+    # Parent stays creatable without the extended prefix; the hash-named lock
+    # file beside it is what pushes the path past MAX_PATH (the Co-work layout).
+    parent = str(tmp_path) + os.sep + os.sep.join(["segment" + "x" * 45] * 3)
+    os.makedirs(index_lock._fs_path(parent), exist_ok=True)
+    target = index_lock.Path(parent) / ("document-" + "b" * 64)
+    assert len(str(index_lock._lock_path(target))) > 260
+    with index_lock.index_lock(target, timeout=5):
+        index_lock.refresh(target)
+        assert index_lock.is_locked(target)
+    assert not index_lock._lock_path(target).exists()
+    assert not index_lock.is_locked(target)

@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 IS_WINDOWS = sys.platform == "win32"
 
 _TASKKILL_TIMEOUT_S = 10.0
+#: How long to let an owned target that survived a non-zero taskkill result
+#: finish exiting before reporting the termination as rejected.
+_TASKKILL_CONFIRM_WAIT_S = 0.25
 
 
 def terminate_pid(pid: int) -> bool:
@@ -89,8 +92,16 @@ def terminate_tree(target: ProcessHandle | int) -> bool:
     ``target`` is a process handle or a pid. A handle whose process has
     already exited is left alone, so a reused pid is never hit. Returns the
     result of :func:`terminate_pid`: whether the operating system accepted
-    the request. It does not wait. An owner holding a handle confirms the
-    exit with ``handle.wait(timeout=...)``.
+    the request or the target is confirmed gone.
+
+    For a handle, a non-zero ``taskkill /F /T`` result is checked against the
+    owned handle before it is reported as failure: on Windows taskkill exits
+    non-zero after ending the whole tree when an intermediate process (for
+    example a virtualenv launcher trampoline) exits while the tree is being
+    walked, reporting "no running instance" for a target that is already
+    gone. The handle confirms exit without waiting on a possibly reused pid.
+    An owner holding a handle still confirms the full exit with
+    ``handle.wait(timeout=...)`` when needed.
     """
     if isinstance(target, int):
         return terminate_pid(target)
@@ -99,7 +110,18 @@ def terminate_tree(target: ProcessHandle | int) -> bool:
             return True
     except (OSError, ValueError):
         pass
-    return terminate_pid(target.pid)
+    if terminate_pid(target.pid):
+        return True
+    try:
+        target.wait(timeout=_TASKKILL_CONFIRM_WAIT_S)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+    except Exception:
+        try:
+            return target.poll() is not None
+        except (OSError, ValueError):
+            return False
 
 
 # ---------------------------------------------------------------------------

@@ -242,7 +242,7 @@ function formatLocalTime(value: string): string {
   if (!LOCAL_TIME_PATTERN.test(value)) return value;
   const [hourText, minuteText] = value.split(":");
   const instant = new Date(2000, 0, 1, Number(hourText), Number(minuteText));
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat("en-US", {
     hour: "numeric",
     minute: "2-digit",
   }).format(instant);
@@ -255,7 +255,7 @@ export function formatInstantInTimeZone(
   const instant = new Date(value);
   if (Number.isNaN(instant.getTime())) return value;
   try {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat("en-US", {
       year: "numeric",
       month: "short",
       day: "numeric",
