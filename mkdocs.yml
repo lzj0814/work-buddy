@@ -99,6 +99,7 @@ nav:
   - MarkdownDB: handbook/architecture_markdown-db.md
   - MCP Server Import Discipline: handbook/architecture_mcp-import-discipline.md
   - Schema Migration Ladder: handbook/architecture_migrations.md
+  - Process Execution: handbook/architecture_process-execution.md
   - Repository Structure: handbook/architecture_repo-structure.md
   - Resilience Framework: handbook/architecture_resilience.md
   - Async Execution Queue: handbook/architecture_retry-queue.md
@@ -398,10 +399,6 @@ nav:
   - Source-backed Journal capture: handbook/journal_source-backed-capture.md
   - Journal Update Directions: handbook/journal_update-directions.md
   - Vault Write At Location: handbook/journal_vault_write_at_location.md
-- Lab Update:
-  - Lab Update: handbook/lab-update.md
-- Lab Update Directions:
-  - Lab Update Directions: handbook/lab-update-directions.md
 - Memory:
   - Memory: handbook/memory.md
   - Hindsight Memory Server: handbook/memory_hindsight.md
