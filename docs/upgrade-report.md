@@ -226,6 +226,7 @@ notification, 1 transaction), 40.4×. Re-measured as a baseline record, not as a
 | Dashboard `npm test` (vitest) | 3 failed / 2,226 passed / 15 skipped (2,229) | 264 files passed, 2,231 tests passed, 0 failed |
 | Dashboard `npm run build` | pass (12.4 s, chunk-size warning for `vendor-react` 1,249.55 kB) | pass (10.57 s, same chunk warning) |
 | Playwright E2E | not run (no browser binaries / live stack) | not run |
+| Isolated install + runtime (`docs/deployment-verification.md`) | not performed | **14 / 14 checks passed** on a simulated install built from a clean `5eec2175` worktree: provision + sidecar start, dashboard `/app` + context + tasks API, MCP gateway `wb_init`/`wb_search`/`wb_run("agent_docs")`, settings write via dashboard → `settings.db`, sidecar stop/restart, value persisted after restart, clean teardown. Inno Setup is not installed here, so the `.exe` wizard itself was not compiled/run. |
 
 Clean-environment note: the sandbox injects a `sitecustomize.py` through `PYTHONPATH`
 that routes every Python `unlink` through a per-turn bulk-delete guard and raises
@@ -241,8 +242,12 @@ the repository; the full suite then completes with 0 failures as shown above.
 - No browser-driven UX or accessibility verification (Playwright/axe) was run.
 - `docs/handbook/*` and the generated `mkdocs.yml` nav were not regenerated
   (`python -m work_buddy.knowledge.docs_gen --write`); knowledge units were updated by hand.
-- Installer build, release publication, and merging are intentionally not done; the
-  branch is ready for review as a pull request.
+- Release publication and merging are intentionally not done; the branch is ready for
+  review as a pull request.
+- `packaging/windows/work-buddy.iss` was not compiled (`ISCC.exe` is not installed on
+  this machine); the installer payload, isolated venv bootstrap, and provisioning were
+  exercised directly instead (`docs/deployment-verification.md`). Machine integration
+  (PATH shim, login auto-start, tray) and uninstall were excluded from that isolated run.
 - `tests/unit/test_websearch_skills.py::test_ops_registered` failed once in an earlier
   clean full run and passes standalone and in the final clean run; not investigated
   further (pre-existing order-dependent flake, untouched by this change set).
@@ -265,4 +270,5 @@ the repository; the full suite then completes with 0 failures as shown above.
 | `32fca5dc` | docs: record the upgrade audit and update affected knowledge units |
 | `b93deed4` | fix(truth): keep export, import, and integrity blob checks working past MAX_PATH |
 | `09244f3d` | fix(process): confirm taskkill races on the owned handle, not the raw pid |
-| (docs commit) | docs: update audit report with the follow-up fixes and clean-suite results |
+| `5eec2175` | docs: update the upgrade report with follow-up fixes and clean-suite results |
+| (docs commit) | docs: add isolated install verification (`docs/deployment-verification.md`) |
