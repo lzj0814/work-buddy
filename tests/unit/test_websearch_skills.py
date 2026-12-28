@@ -76,8 +76,16 @@ def test_web_fetch_requires_url():
 
 def test_ops_registered():
     # Importing the ops module registers the ops; get_op resolves them.
-    import work_buddy.mcp_server.ops.websearch_ops  # noqa: F401  (registers on import)
-    from work_buddy.mcp_server.op_registry import get_op
-    assert get_op("op.wb.web_search") is not None
-    assert get_op("op.wb.web_search_health") is not None
-    assert get_op("op.wb.web_fetch") is not None
+    import importlib
+
+    import work_buddy.mcp_server.ops.websearch_ops as websearch_ops
+    from work_buddy.mcp_server import op_registry
+
+    # Other tests clear the op registry for isolation while leaving the op
+    # modules cached in sys.modules, which turns the import into a no-op.
+    # Reloading the module re-runs its registration.
+    if op_registry.get_op("op.wb.web_search") is None:
+        importlib.reload(websearch_ops)
+    assert op_registry.get_op("op.wb.web_search") is not None
+    assert op_registry.get_op("op.wb.web_search_health") is not None
+    assert op_registry.get_op("op.wb.web_fetch") is not None
